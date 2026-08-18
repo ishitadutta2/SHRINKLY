@@ -1,0 +1,16 @@
+{
+  "name": "shrinkly-web",
+  "version": "1.0.0",
+  "description": "Make files smaller. Keep quality. Nothing ever leaves your device — a static, client-side-only file compressor.",
+  "private": true,
+  "scripts": {
+    "test": "node test/e2e.js"
+  },
+  "devDependencies": {
+    "jsdom": "^30.0.1"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "pyflakes": "^0.0.1-security"
+  }
+}

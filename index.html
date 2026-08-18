@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shrinkly — Make every file smaller</title>
+<meta name="description" content="Compress PDFs, images, and Office documents right in your browser. Nothing is uploaded — your files never leave your device.">
+<link rel="icon" href="favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="gauge-bg" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <img src="assets/logo.svg" alt="" class="brand-mark" width="26" height="26">
+    <span class="brand-name">Shrinkly</span>
+  </div>
+  <h1 class="tagline">Make files smaller. Keep quality.</h1>
+  <p class="subtagline">Compress files directly in your browser.</p>
+  <div class="trust-badges">
+    <span class="badge">🔒 Private</span>
+    <span class="badge">⚡ Browser-based</span>
+    <span class="badge">✨ No upload required</span>
+  </div>
+</header>
+
+<main class="stage">
+
+  <!-- DROPZONE -->
+  <section id="dropzone" class="panel dropzone">
+    <input type="file" id="fileInput" multiple hidden>
+    <div class="dropzone-inner">
+      <div class="press-icon" aria-hidden="true">
+        <div class="press-top"></div>
+        <div class="press-file"></div>
+        <div class="press-base"></div>
+      </div>
+      <h2>Drop files here</h2>
+      <p class="muted">or</p>
+      <button id="chooseFileBtn" class="btn btn-primary" type="button">Choose files</button>
+      <p class="formats muted">PDF · JPG · PNG · WEBP · DOCX · PPTX · XLSX · and anything else</p>
+    </div>
+  </section>
+
+  <!-- QUEUE / RESULTS -->
+  <section id="queueSection" class="hidden">
+    <div class="queue-toolbar">
+      <span id="fileCount" class="count-pill">0 files</span>
+      <div class="toolbar-actions">
+        <button id="addMoreBtn" class="btn btn-ghost btn-small" type="button">+ Add more</button>
+        <button id="compressAllBtn" class="btn btn-primary btn-small" type="button">Compress all</button>
+      </div>
+    </div>
+
+    <ul id="fileCards" class="file-cards"></ul>
+
+    <div class="batch-bar hidden" id="batchBar">
+      <div class="batch-stat">
+        <span class="batch-num" id="batchOriginal">—</span>
+        <span class="batch-lbl">Total original</span>
+      </div>
+      <div class="batch-arrow">→</div>
+      <div class="batch-stat">
+        <span class="batch-num" id="batchCompressed">—</span>
+        <span class="batch-lbl">Total compressed</span>
+      </div>
+      <div class="batch-stat highlight">
+        <span class="batch-num" id="batchPct">—</span>
+        <span class="batch-lbl">Smaller</span>
+      </div>
+      <button id="downloadAllBtn" class="btn btn-primary" type="button">Download all</button>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <p>Your files shouldn't become our files. Shrinkly runs entirely in your browser — nothing is ever uploaded to a server.</p>
+</footer>
+
+<!-- Third-party libraries (all client-side, no data leaves the browser) -->
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.min.js"></script>
+
+<!-- App modules, order matters -->
+<script src="js/utils.js"></script>
+<script src="js/image-compressor.js"></script>
+<script src="js/pdf-tools.js"></script>
+<script src="js/zip-tools.js"></script>
+<script src="js/compressor.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
