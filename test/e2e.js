@@ -34,7 +34,9 @@ const { window } = dom;
 // ---------------------------------------------------------------------
 window.HTMLCanvasElement.prototype.getContext = function () {
   return {
-    fillStyle: '', fillRect() {}, drawImage() {}, getImageData(x, y, w, h) {
+    fillStyle: '', fillRect() {}, drawImage() {}, putImageData() {},
+    imageSmoothingEnabled: true, imageSmoothingQuality: 'high',
+    getImageData(x, y, w, h) {
       return { data: new Uint8ClampedArray(Math.max(4, w * h * 4)).fill(255) };
     },
   };
@@ -52,8 +54,14 @@ window.HTMLCanvasElement.prototype.toDataURL = function (mime, quality) {
   const base64 = buf.toString('base64');
   return `data:${mime || 'image/png'};base64,${base64}`;
 };
-window.HTMLCanvasElement.prototype.toBlob = function (cb, mime) {
-  cb(new window.Blob([new Uint8Array(50000)], { type: mime || 'image/jpeg' }));
+window.HTMLCanvasElement.prototype.toBlob = function (cb, mime, quality) {
+  // Approximate real JPEG behaviour: more pixels and higher quality -> more
+  // bytes. pdf-tools.js searches a (dpi, quality) ladder, so a constant-size
+  // stub would make every rung look identical and the search meaningless.
+  const q = typeof quality === 'number' ? quality : 0.92;
+  const pixels = Math.max(1, this.width * this.height);
+  const approxBytes = Math.max(200, Math.round(pixels * q * 0.02));
+  cb(new window.Blob([new Uint8Array(approxBytes)], { type: mime || 'image/jpeg' }));
 };
 
 // Fake Image element that "loads" successfully with a fixed size.
@@ -68,14 +76,20 @@ window.Image = FakeImage;
 // hook the test can adjust per-file (keyed by a marker in the ArrayBuffer).
 // ---------------------------------------------------------------------
 let mockPdfPageCount = 3;
+// Counts page renders. This is the thing the "aim for a size" performance fix
+// is really about: the old pipeline re-rendered every page once per binary
+// search guess, so a 3-page PDF cost 12 renders to hit a target.
+let mockRenderCount = 0;
 window.pdfjsLib = {
   GlobalWorkerOptions: {},
   getDocument: () => ({
     promise: Promise.resolve({
       numPages: mockPdfPageCount,
+      destroy: () => Promise.resolve(),
       getPage: () => Promise.resolve({
         getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale }),
-        render: () => ({ promise: Promise.resolve() }),
+        render: () => { mockRenderCount++; return { promise: Promise.resolve() }; },
+        cleanup: () => {},
       }),
     }),
   }),
@@ -86,6 +100,9 @@ window.pdfjsLib = {
 // above) embedded JPEG sizes plus a small fixed per-page overhead, so
 // output size genuinely varies with sliderValue like the real pipeline.
 // ---------------------------------------------------------------------
+// NOTE: no PDFDocument.load / PDFName / PDFRawStream here, so pdf-tools.js's
+// image-only recompression tier bails out and the rasterizing fallback is what
+// gets exercised below — which is the slow path, and the one worth testing.
 window.PDFLib = {
   PDFDocument: {
     create: async () => {
@@ -273,7 +290,9 @@ async function main() {
   // Requery immediately rather than reusing it.
   pdfCard = doc.querySelectorAll('.file-card')[1];
   check('compress-progress element exists as soon as PDF compression starts', !!pdfCard.querySelector('.compress-progress'));
-  await tick(150);
+  mockRenderCount = 0;
+  await tick(400);
+  check('slider compression renders each page exactly once (no wasted passes)', mockRenderCount <= mockPdfPageCount);
   pdfCard = doc.querySelectorAll('.file-card')[1];
   check('PDF job reaches done status', !!pdfCard.querySelector('.result-block'));
   check('compress-progress element removed once compression finishes', !pdfCard.querySelector('.compress-progress'));
@@ -309,16 +328,19 @@ async function main() {
   // mutation-record batching, and tests the actual algorithmic property
   // (the off-by-one bug) rather than its DOM rendering.
   const progressCalls = [];
+  const progressLabels = [];
   const realSearchTargetSize = window.Shrinkly.compressor.searchTargetSize;
   window.Shrinkly.compressor.searchTargetSize = function (job, targetBytes, onProgress) {
-    return realSearchTargetSize(job, targetBytes, (pass, total) => {
+    return realSearchTargetSize(job, targetBytes, (pass, total, label) => {
       progressCalls.push([pass, total]);
-      if (onProgress) onProgress(pass, total);
+      if (label) progressLabels.push(label);
+      if (onProgress) onProgress(pass, total, label);
     });
   };
 
+  mockRenderCount = 0;
   pdfCard.querySelector('button[data-action="targetSearch"]').click();
-  await tick(300);
+  await tick(900);
   window.Shrinkly.compressor.searchTargetSize = realSearchTargetSize;
   pdfCard = doc.querySelectorAll('.file-card')[1];
   check('binary-search target completes without throwing', !!pdfCard.querySelector('.result-block'));
@@ -327,8 +349,23 @@ async function main() {
   if (progressCalls.length > 0) {
     const [lastPass, lastTotal] = progressCalls[progressCalls.length - 1];
     check(`final progress pass count reaches its own total (no off-by-one) — saw pass ${lastPass} of ${lastTotal}`, lastPass === lastTotal);
-    check('every reported total matches the promised maximum (4 for a PDF job)', progressCalls.every(([, total]) => total === 4));
+    // The engine now runs several differently-shaped phases (sampling pages,
+    // tuning quality, then the single real render pass) instead of one fixed
+    // run of N identical passes, so the contract is per-phase sanity rather
+    // than a single hardcoded total.
+    check('no progress report ever exceeds its own total', progressCalls.every(([pass, total]) => total > 0 && pass <= total));
+    check('progress reports carry a human-readable label', progressLabels.length > 0 && progressLabels.every((l) => typeof l === 'string' && l.length > 0));
   }
+
+  // THE performance regression guard. The target search must render the
+  // document roughly once — a fixed sampling overhead plus one real pass —
+  // NOT once per binary-search guess. The old implementation re-ran the whole
+  // pipeline up to 4 times, which is what made "aim for this size" crawl on
+  // anything longer than a few pages.
+  check(
+    `target search renders the document about once, not once per guess — saw ${mockRenderCount} renders for ${mockPdfPageCount} pages`,
+    mockRenderCount > 0 && mockRenderCount <= mockPdfPageCount * 2 + 3
+  );
 
   // ---- 8. XSS hardening: a maliciously-named file must render as inert
   //         text, not inject attributes/scripts ----
@@ -373,7 +410,7 @@ async function main() {
   cardsNow = doc.querySelectorAll('.file-card');
   spinnerCard = cardsNow[cardsNow.length - 1];
   check('is-busy class applied to the button while compressing', spinnerCard.querySelector('button[data-action="compress"]').classList.contains('is-busy'));
-  await tick(150);
+  await tick(400);
   cardsNow = doc.querySelectorAll('.file-card');
   spinnerCard = cardsNow[cardsNow.length - 1];
   check('is-busy class removed once compression finishes', !spinnerCard.querySelector('button[data-action="compress"]').classList.contains('is-busy'));
@@ -386,7 +423,7 @@ async function main() {
   await tick(5); // right after the click, before the batch loop resolves
   check('compressAllBtn disables itself during the batch run', compressAllBtn.disabled === true);
   await clickPromise;
-  await tick(400); // let the whole sequential batch finish
+  await tick(1200); // let the whole sequential batch finish
   check('compressAllBtn re-enables itself once the batch run finishes', compressAllBtn.disabled === false);
 
   // ---- 14. A 0-page PDF fails gracefully (clear error, no crash, no
@@ -399,7 +436,7 @@ async function main() {
   let zeroPageCard = zeroPageCards[zeroPageCards.length - 1];
   const zeroPageCompressBtn = zeroPageCard.querySelector('button[data-action="compress"]');
   zeroPageCompressBtn.click();
-  await tick(150);
+  await tick(400);
   zeroPageCards = doc.querySelectorAll('.file-card');
   zeroPageCard = zeroPageCards[zeroPageCards.length - 1];
   check('0-page PDF does not crash the app (card still renders)', !!zeroPageCard);

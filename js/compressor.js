@@ -39,10 +39,10 @@ Shrinkly.compressor = (() => {
       }
 
       case "pdf": {
-        const { blob, rasterized } = await Shrinkly.pdfTools.compressPdf(file, sliderValue, onProgress);
-        const note = rasterized
-          ? "Pages were flattened to images to shrink the file — text is no longer selectable."
-          : "This PDF was already tightly packed, so the original was kept unchanged.";
+        // pdf-tools now reports its own note, because which strategy it used
+        // (image recompression vs. rasterizing vs. leaving it alone) is the
+        // single most useful thing to tell the user about a compressed PDF.
+        const { blob, note } = await Shrinkly.pdfTools.compressPdf(file, sliderValue, onProgress);
         return finalize(file, blob, "pdf", note);
       }
 
@@ -95,9 +95,10 @@ Shrinkly.compressor = (() => {
     }
 
     if (category === "pdf") {
+      let doc = null;
       try {
         const buf = await Shrinkly.utils.readAsArrayBuffer(file);
-        const doc = await pdfjsLib.getDocument({ data: buf }).promise;
+        doc = await pdfjsLib.getDocument({ data: buf }).promise;
         const pageCount = Math.max(1, doc.numPages);
         const avgBytesPerPage = file.size / pageCount;
 
@@ -110,6 +111,9 @@ Shrinkly.compressor = (() => {
         return { sliderValue: 45, reason: "A balanced setting fits this PDF well." };
       } catch (e) {
         return null;
+      } finally {
+        // pdf.js holds a worker port and a page cache open until told not to.
+        if (doc) { try { await doc.destroy(); } catch (e) { /* ignore */ } }
       }
     }
 
@@ -144,9 +148,13 @@ Shrinkly.compressor = (() => {
   }
 
   // -----------------------------------------------------------------
-  // Target File Size — binary-searches the compression slider so the
-  // output lands at or under the requested size. Bounded iteration
-  // count since pdf/office each re-run the full compressor per guess.
+  // Target File Size
+  //
+  // PDFs get a dedicated path. The generic binary search below re-runs the
+  // whole compressor for every guess, which for a PDF meant re-rendering
+  // every page up to four times — the reason "aim for this size" used to
+  // crawl. Shrinkly.pdfTools does its own search internally against cached,
+  // already-decoded pixels, so it renders the document once.
   // -----------------------------------------------------------------
   async function searchTargetSize(job, targetBytes, onProgress) {
     if (targetBytes >= job.file.size) {
@@ -159,6 +167,17 @@ Shrinkly.compressor = (() => {
       return { achieved: true, note: null, result, sliderValue: job.sliderValue, searched: false };
     }
 
+    if (job.category === "pdf") {
+      const outcome = await Shrinkly.pdfTools.compressPdfToTarget(job.file, targetBytes, onProgress);
+      const result = finalize(job.file, outcome.blob, "pdf", outcome.note);
+      return {
+        achieved: outcome.achieved,
+        note: outcome.note,
+        result,
+        sliderValue: outcome.sliderValue,
+      };
+    }
+
     const maxIterations = job.category === "image" ? 7 : 4;
     // Total tryValue() calls that can ever happen: 1 initial call at
     // slider=100, plus at most (maxIterations - 1) more inside the loop
@@ -168,7 +187,7 @@ Shrinkly.compressor = (() => {
 
     const tryValue = async (v) => {
       pass++;
-      if (onProgress) onProgress(pass, totalPasses);
+      if (onProgress) onProgress(pass, totalPasses, `Searching… pass ${pass} of ${totalPasses}`);
       return compressJob(job, v);
     };
 

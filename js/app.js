@@ -397,8 +397,8 @@
     renderAll();
 
     try {
-      const search = await Shrinkly.compressor.searchTargetSize(job, bytes, (pass, total) => {
-        job.targetProgressText = `Searching… pass ${pass} of ${total}`;
+      const search = await Shrinkly.compressor.searchTargetSize(job, bytes, (pass, total, label) => {
+        job.targetProgressText = label || `Searching… pass ${pass} of ${total}`;
         const el = fileCards.querySelector(`.target-progress[data-id="${job.id}"]`);
         if (el) el.textContent = job.targetProgressText;
       });
@@ -438,8 +438,10 @@
     job.compressProgressText = job.category === "pdf" ? "Loading PDF…" : "";
     renderAll();
     try {
-      const result = await Shrinkly.compressor.compressJob(job, job.sliderValue, (current, total) => {
-        job.compressProgressText = `Rendering page ${current} of ${total}…`;
+      // The PDF engine now reports what it's actually doing (reading images,
+      // tuning quality, rendering pages), so prefer its label when it sends one.
+      const result = await Shrinkly.compressor.compressJob(job, job.sliderValue, (current, total, label) => {
+        job.compressProgressText = label || `Rendering page ${current} of ${total}…`;
         const el = fileCards.querySelector(`.compress-progress[data-id="${job.id}"]`);
         if (el) el.textContent = job.compressProgressText;
       });
